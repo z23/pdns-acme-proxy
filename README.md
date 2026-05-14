@@ -1,0 +1,133 @@
+# pdns-acme-proxy
+
+A tiny HTTP reverse proxy that sits in front of PowerDNS Authoritative's REST API and adds **per-app API key authentication with record-level authorization**. Each app gets its own key, scoped to a specific list of `(name, type)` pairs (typically `_acme-challenge.<host>` TXT records). The proxy validates the request, then swaps the per-app key for PowerDNS's master key before forwarding upstream.
+
+Primary use case: enabling [Caddy](https://caddyserver.com/) with [`caddy-dns/powerdns`](https://github.com/caddy-dns/powerdns) and other ACME DNS-01 clients to share an authoritative PowerDNS server without each app holding god-mode credentials.
+
+```
+           X-API-Key: app1-key                X-API-Key: <master>
+  Caddy ──────────────────────► proxy ──────────────────────► pdns
+                                  │
+                                  └── enforces (name, type) scope from config
+```
+
+## Quickstart
+
+```bash
+# Build
+make build
+
+# Create a config (start from examples/config.yaml)
+sudo install -d -m 0700 /etc/pdns-acme-proxy
+sudo install -m 0600 examples/config.yaml /etc/pdns-acme-proxy/config.yaml
+
+# Run
+./bin/pdns-acme-proxy -config /etc/pdns-acme-proxy/config.yaml
+
+# Smoke-test
+curl -H 'X-API-Key: app1-secret-key-at-least-24-chars' \
+     http://127.0.0.1:8081/api/v1/servers/localhost/zones
+```
+
+A real ACME flow with Caddy is documented under "Caddy integration" below.
+
+## Config reference
+
+Default path: `/etc/pdns-acme-proxy/config.yaml`. Overridable via `-config`.
+
+```yaml
+listen: "127.0.0.1:8081"        # default; loopback recommended
+
+upstream:
+  url: "http://127.0.0.1:8082"  # default
+  master_key: "..."             # or set $PDNS_MASTER_KEY (env wins)
+
+log_level: "info"               # debug | info | warn | error
+
+apps:
+  - name: "app1"
+    key: "app1-secret-key-at-least-24-chars"
+    allowed_records:
+      - name: "_acme-challenge.app1.example.com."
+        type: "TXT"
+```
+
+### Startup validation
+
+Refuses to start if any of:
+
+- `upstream.url` is empty or not an absolute URL
+- master key is empty (set in config or env)
+- `log_level` is not one of debug/info/warn/error
+- no apps defined
+- any app has an empty name, missing/short (<24 chars) key, or empty `allowed_records`
+- two apps share a name or a key
+- any `allowed_records` entry is missing `name` or `type`
+
+Warns (does not refuse):
+
+- config file mode looser than 0600
+- `listen` bound to a non-loopback address
+
+### Master-key precedence
+
+- `PDNS_MASTER_KEY` set (non-empty) → wins over `upstream.master_key` in config
+- `PDNS_MASTER_KEY` set but empty → fatal validation error
+- `PDNS_MASTER_KEY` unset → falls back to `upstream.master_key`
+
+## Endpoints
+
+Only the subset of the pdns REST API that `libdns/powerdns` (the library `caddy-dns/powerdns` is built on) actually uses:
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `GET` | `/api/v1/servers/localhost/zones` | Allowed for any authenticated key |
+| `GET` | `/api/v1/servers/localhost/zones/{zone_id}` | Allowed if at least one of the key's `allowed_records` falls within `{zone_id}` |
+| `PATCH` | `/api/v1/servers/localhost/zones/{zone_id}` | Body parsed; every `rrset` must match one of the key's `(name, type)` pairs, else 403 (no partial forward) |
+| `GET` | `/healthz` | 200 OK, no auth, no upstream call |
+| anything else | — | 403 |
+
+PATCH bodies above 1 MiB are rejected with 400 `malformed_body`.
+
+## Security model
+
+| Layer | Protects against | Does not protect against |
+|---|---|---|
+| Fronting Caddy on 443 | Plain HTTP over the network | A compromised app on the web-app host (it has its own key) |
+| pdns-acme-proxy | An app key being used outside its allowed `(name, type)` scope | Bugs in pdns itself; abuse from a host that already has the master key |
+| pdns `webserver-allow-from` | Reaching the API from anywhere other than the same host | Local processes other than the proxy |
+
+The proxy is **not** a TLS terminator, rate limiter, or general pdns multitenancy layer. Endpoints not in the table above are 403'd by design.
+
+### Threat model and known limitations (v1)
+
+- Keys are **plaintext in the config file**, protected by file permissions (0600 recommended). Hashed keys at rest is a v2 item.
+- **No rate limiting.** Put one in the fronting Caddy if needed.
+- `allowed_records` entries are **exact matches** — no globs or regex.
+- The proxy does **not** terminate TLS. Run behind a real reverse proxy for that.
+
+## Caddy integration
+
+See `examples/Caddyfile.web-app.example` and `examples/Caddyfile.pdns-host.example`. The fronting Caddy on the pdns host bootstraps its own cert either via HTTP-01 (default, requires port 80 publicly reachable) or via localhost DNS-01 directly against pdns with the master key (no loop — same host, same trust boundary as pdns).
+
+## Operational notes
+
+- **SIGHUP**: triggers `config.yaml` reload. New rules take effect on the next request without dropping in-flight requests. Listen address and upstream URL **cannot** be changed at runtime — those changes are refused with an error log and require a restart.
+- **Graceful shutdown**: `SIGTERM` / `SIGINT` triggers `http.Server.Shutdown` with a 10-second grace period.
+- **Log format**: `log/slog` JSON to stdout, one event per request (skipped for `/healthz`). Fields: `time`, `level`, `msg`, `request_id`, `remote_addr`, `method`, `path`, `app`, `status`, `duration_ms`, `deny_reason`. `deny_reason` is populated only when the proxy itself denied the request (`unknown_key`, `record_not_allowed`, `endpoint_not_supported`, `malformed_body`).
+- **Request correlation**: `X-Request-Id` is passed through if present, otherwise a UUIDv4 is generated. Echoed back to the client in the response and forwarded upstream.
+- **`X-Forwarded-For`**: the first entry is treated as `remote_addr` for logging.
+- **Exit codes**: 0 on graceful shutdown; non-zero on config-load failure or listener error.
+- **Keys never appear in logs**, not even at debug level.
+
+## Testing
+
+- `make test` — unit + integration tests with the race detector.
+- `make lint` — `golangci-lint run`.
+- `make acceptance` — end-to-end against a dockerized PowerDNS (covers spec acceptance criteria 2–5).
+
+A real-Caddy DNS-01 smoke test (spec acceptance criterion 1) is a manual procedure: stand up Caddy with `caddy-dns/powerdns`, point it at the fronting Caddy's HTTPS URL, request a cert. Validate that Let's Encrypt issuance succeeds.
+
+## License
+
+MIT — see `LICENSE`.

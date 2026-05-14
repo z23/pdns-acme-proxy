@@ -1,0 +1,18 @@
+# Drop into /etc/powerdns/pdns.conf (or a snippet directory).
+#
+# Bind the pdns REST API to localhost on a port other than 8081 (which the
+# proxy takes), and set a master API key. The proxy receives client requests
+# on 127.0.0.1:8081 and forwards approved requests here with this key.
+
+api=yes
+api-key=REPLACE-WITH-REAL-PDNS-MASTER-KEY
+
+# Listen for API requests on loopback only — the proxy and any local Caddy
+# bootstrap (see Caddyfile.pdns-host.example) reach it via 127.0.0.1.
+webserver=yes
+webserver-address=127.0.0.1
+webserver-port=8082
+
+# Tighten allow-from to only the proxy and (optionally) localhost for the
+# bootstrap path.
+webserver-allow-from=127.0.0.1,::1

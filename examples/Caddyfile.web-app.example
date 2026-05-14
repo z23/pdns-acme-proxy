@@ -1,0 +1,24 @@
+# Caddyfile for a web-app host that obtains its own TLS cert via DNS-01
+# against the pdns-acme-proxy on the pdns host.
+#
+# Build Caddy with the caddy-dns/powerdns module:
+#   xcaddy build --with github.com/caddy-dns/powerdns
+#
+# The `server_url` points at the *public* HTTPS endpoint of the pdns host's
+# fronting Caddy. The `api_token` is the per-app key configured in
+# pdns-acme-proxy's config.yaml — NOT the master key.
+
+{
+	# email used for Let's Encrypt account
+	email ops@example.com
+}
+
+app1.example.com {
+	tls {
+		dns powerdns {
+			server_url "https://pdns.example.com/api/v1"
+			api_token "{env.APP1_PDNS_KEY}"   # set in systemd EnvironmentFile
+		}
+	}
+	reverse_proxy localhost:3000
+}

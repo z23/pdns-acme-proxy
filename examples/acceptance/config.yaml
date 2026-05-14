@@ -1,0 +1,20 @@
+listen: "127.0.0.1:18081"
+
+upstream:
+  url: "http://127.0.0.1:18082"
+  master_key: "the-real-pdns-master-key-acceptance"
+
+log_level: "info"
+
+apps:
+  - name: "app1"
+    key: "app1-key-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    allowed_records:
+      - name: "_acme-challenge.app1.example.com."
+        type: "TXT"
+
+  - name: "app2"
+    key: "app2-key-bbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    allowed_records:
+      - name: "_acme-challenge.app2.example.com."
+        type: "TXT"

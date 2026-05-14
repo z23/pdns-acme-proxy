@@ -1,0 +1,21 @@
+# Build output
+/bin/
+
+# Test & coverage artifacts
+*.test
+*.out
+coverage.html
+
+# Acceptance harness runtime
+examples/acceptance/proxy.log
+examples/acceptance/*.bak
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

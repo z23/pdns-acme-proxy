@@ -1,0 +1,39 @@
+# pdns-acme-proxy example config.
+#
+# This file should be owned by the proxy user and have mode 0600. Looser
+# permissions produce a startup warning but do not refuse to start.
+
+# Bind address. Should be loopback in normal deployments — a fronting reverse
+# proxy (Caddy/nginx) on the same host is expected to terminate TLS and forward
+# to this socket.
+listen: "127.0.0.1:8081"
+
+upstream:
+  # PowerDNS Authoritative REST API. Bind pdns to 127.0.0.1 on a non-default
+  # port (e.g. 8082, since the proxy will take 8081). See pdns.conf.snippet.
+  url: "http://127.0.0.1:8082"
+
+  # PowerDNS master API key. The env var PDNS_MASTER_KEY takes precedence; an
+  # empty env var is a fatal error rather than a silent fallback to this value.
+  master_key: "REPLACE-WITH-REAL-PDNS-MASTER-KEY"
+
+# debug | info | warn | error
+log_level: "info"
+
+# Per-app API keys. Each app's `key` is what the client sends in X-API-Key.
+# allowed_records must be non-empty; each entry is an exact (name, type) pair.
+# Names are normalized to lowercase + trailing dot at load time.
+apps:
+  - name: "app1"
+    key: "app1-secret-key-at-least-24-chars"
+    allowed_records:
+      - name: "_acme-challenge.app1.example.com."
+        type: "TXT"
+
+  - name: "app2"
+    key: "app2-secret-key-at-least-24-chars"
+    allowed_records:
+      - name: "_acme-challenge.app2.example.com."
+        type: "TXT"
+      - name: "_acme-challenge.www.app2.example.com."
+        type: "TXT"

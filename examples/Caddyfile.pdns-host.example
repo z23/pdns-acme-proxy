@@ -1,0 +1,48 @@
+# Caddyfile for the pdns host's fronting reverse proxy.
+#
+# Terminates TLS on 443 and forwards inbound API traffic to pdns-acme-proxy
+# over loopback. The proxy then rewrites X-API-Key and forwards to pdns.
+#
+# Two ways to bootstrap *this* Caddy's own certificate without creating a loop
+# where the API depends on itself:
+#
+#  1. HTTP-01 — self-contained, works as long as port 80 is reachable. This
+#     is what the block below uses by default.
+#  2. Localhost DNS-01 — talk directly to pdns on 127.0.0.1:8082 with the
+#     master key, bypassing the proxy. Same host, same trust boundary as pdns
+#     itself, so the proxy's threat model doesn't apply. Example commented
+#     out at the bottom.
+
+{
+	email ops@example.com
+}
+
+pdns.example.com {
+	# Default HTTP-01 / TLS-ALPN-01 — Caddy picks whichever it can use.
+	# No `tls` directive needed.
+
+	# Restrict to the pdns API surface; deny everything else.
+	@api path /api/* /healthz
+	handle @api {
+		reverse_proxy 127.0.0.1:8081
+	}
+	respond 404
+}
+
+# -----------------------------------------------------------------------------
+# Bootstrap variant: localhost DNS-01 against pdns directly, master key.
+# Uncomment if HTTP-01 isn't viable on this host.
+#
+# pdns.example.com {
+# 	tls {
+# 		dns powerdns {
+# 			server_url "http://127.0.0.1:8082/api/v1"
+# 			api_token "{env.PDNS_MASTER_KEY}"
+# 		}
+# 	}
+# 	@api path /api/* /healthz
+# 	handle @api {
+# 		reverse_proxy 127.0.0.1:8081
+# 	}
+# 	respond 404
+# }

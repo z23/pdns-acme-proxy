@@ -1,0 +1,31 @@
+# Acceptance harness: a containerized PowerDNS Authoritative with sqlite
+# backend. The proxy itself is run from a host binary so this compose file
+# doesn't need to rebuild it on every run.
+#
+# Usage: examples/acceptance/run.sh (handles compose up/down + curl assertions)
+
+services:
+  pdns:
+    image: powerdns/pdns-auth-48:latest
+    container_name: pdns-acme-proxy-acceptance-pdns
+    restart: "no"
+    environment:
+      PDNS_AUTH_API_KEY: "the-real-pdns-master-key-acceptance"
+    command:
+      - --api=yes
+      - --api-key=the-real-pdns-master-key-acceptance
+      - --webserver=yes
+      - --webserver-address=0.0.0.0
+      - --webserver-port=8081
+      - --webserver-allow-from=0.0.0.0/0
+      - --launch=gsqlite3
+      - --gsqlite3-database=/var/lib/powerdns/pdns.sqlite3
+      - --dnsupdate=yes
+    ports:
+      - "127.0.0.1:18082:8081"  # host:18082 → container:8081 (pdns API)
+      - "127.0.0.1:15353:53/udp"
+    volumes:
+      - pdnsdata:/var/lib/powerdns
+
+volumes:
+  pdnsdata:

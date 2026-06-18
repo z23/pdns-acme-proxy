@@ -91,9 +91,25 @@ func TestDecide(t *testing.T) {
 			wantStatus: 403, wantDenyReason: ReasonRecordNotAllowed,
 		},
 		{
-			name: "GET zone URL-encoded",
+			// net/http decodes r.URL.Path once before Decide sees it, so a
+			// literal %2E only reaches Decide via a double-encoded (%252E)
+			// request. auth must NOT decode again — it treats the segment
+			// as-is, so this is out of scope and denied. Guards the
+			// parser-differential fixed by dropping the second PathUnescape.
+			name: "GET zone with literal percent-escape is not decoded by auth",
 			app:  appFixture(), method: "GET", path: "/api/v1/servers/localhost/zones/example.com%2E",
-			wantAllow: true,
+			wantStatus: 403, wantDenyReason: ReasonRecordNotAllowed,
+		},
+		{
+			name: "GET zone with empty id (trailing slash) ⇒ endpoint not supported",
+			app:  appFixture(), method: "GET", path: "/api/v1/servers/localhost/zones/",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "PATCH zone with empty id (trailing slash) ⇒ endpoint not supported",
+			app:  appFixture(), method: "PATCH", path: "/api/v1/servers/localhost/zones/",
+			body:       patch([2]string{"_acme-challenge.app1.example.com.", "TXT"}),
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
 		},
 		{
 			name: "PATCH allowed pair",
@@ -195,5 +211,49 @@ func TestDecide(t *testing.T) {
 				t.Errorf("deny_reason: want %q, got %q", c.wantDenyReason, got.DenyReason)
 			}
 		})
+	}
+}
+
+func TestZoneIDFromPath(t *testing.T) {
+	cases := []struct {
+		path   string
+		wantID string
+		wantOK bool
+	}{
+		{"/api/v1/servers/localhost/zones", "", false}, // collection, not by-id
+		{"/api/v1/servers/localhost/zones/example.com.", "example.com.", true},
+		{"/api/v1/servers/localhost/zones/example.com", "example.com.", true}, // normalized trailing dot
+		{"/api/v1/servers/localhost/zones/", "", false},                       // empty id
+		{"/api/v1/servers/localhost/zones/.", "", false},                      // root id
+		{"/api/v1/servers/localhost/zones/example.com./export", "", false},    // sub-resource
+		{"/healthz", "", false},
+		{"/api/v1/servers/localhost/cryptokeys", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.path, func(t *testing.T) {
+			id, ok := ZoneIDFromPath(c.path)
+			if ok != c.wantOK || id != c.wantID {
+				t.Errorf("ZoneIDFromPath(%q) = (%q, %v), want (%q, %v)", c.path, id, ok, c.wantID, c.wantOK)
+			}
+		})
+	}
+}
+
+func TestRecordAllowed(t *testing.T) {
+	app := appFixture()
+	cases := []struct {
+		name, recType string
+		want          bool
+	}{
+		{"_acme-challenge.app1.example.com.", "TXT", true},
+		{"_acme-challenge.www.app1.example.com.", "TXT", true},
+		{"_acme-challenge.app1.example.com.", "A", false},   // wrong type
+		{"_acme-challenge.app2.example.com.", "TXT", false}, // wrong name
+		{"example.com.", "TXT", false},                      // parent zone, not a record
+	}
+	for _, c := range cases {
+		if got := RecordAllowed(app, c.name, c.recType); got != c.want {
+			t.Errorf("RecordAllowed(%q, %q) = %v, want %v", c.name, c.recType, got, c.want)
+		}
 	}
 }

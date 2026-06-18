@@ -70,9 +70,12 @@ func newUpstream(t *testing.T) *upstreamStub {
 	return u
 }
 
-func (u *upstreamStub) Hits() int            { return int(u.hits.Load()) }
-func (u *upstreamStub) LastBody() []byte     { v, _ := u.lastBody.Load().([]byte); return v }
-func (u *upstreamStub) LastHeaders() http.Header { v, _ := u.lastHeaders.Load().(http.Header); return v }
+func (u *upstreamStub) Hits() int        { return int(u.hits.Load()) }
+func (u *upstreamStub) LastBody() []byte { v, _ := u.lastBody.Load().([]byte); return v }
+func (u *upstreamStub) LastHeaders() http.Header {
+	v, _ := u.lastHeaders.Load().(http.Header)
+	return v
+}
 
 func newServerHarness(t *testing.T, upstreamURL string) *Server {
 	t.Helper()
@@ -476,5 +479,30 @@ func TestProxy_PATCHBodyTooLarge(t *testing.T) {
 	}
 	if u.Hits() != 0 {
 		t.Errorf("upstream should not have been called")
+	}
+}
+
+func TestProxy_NonPATCHBodyDropped(t *testing.T) {
+	// A non-PATCH request that carries a body must reach upstream with an empty
+	// body and Content-Length 0 — no supported endpoint other than PATCH takes
+	// one, so a client cannot stream an uncapped upload through an allowed GET.
+	u := newUpstream(t)
+	s := newServerHarness(t, u.server.URL)
+
+	big := bytes.Repeat([]byte("x"), 1<<20)
+	resp := do(t, s.Handler(), "GET",
+		"/api/v1/servers/localhost/zones", app1Key, big)
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d, want 200", resp.StatusCode)
+	}
+	if u.Hits() != 1 {
+		t.Fatalf("upstream hits = %d, want 1", u.Hits())
+	}
+	if got := u.LastBody(); len(got) != 0 {
+		t.Errorf("upstream received %d body bytes, want 0", len(got))
+	}
+	if cl := u.LastHeaders().Get("Content-Length"); cl != "" && cl != "0" {
+		t.Errorf("upstream Content-Length = %q, want empty or 0", cl)
 	}
 }

@@ -27,23 +27,28 @@ const MaxPatchBodyBytes = 1 << 20 // 1 MiB
 // Upstream HTTP-client timeouts. PowerDNS on loopback should answer in
 // milliseconds; these are generous ceilings, not normal-case latencies.
 const (
-	UpstreamDialTimeout      = 5 * time.Second
-	UpstreamResponseTimeout  = 10 * time.Second
-	UpstreamIdleConnTimeout  = 90 * time.Second
-	UpstreamTLSHandshake     = 5 * time.Second
-	UpstreamExpectContinue   = 1 * time.Second
+	UpstreamDialTimeout     = 5 * time.Second
+	UpstreamResponseTimeout = 10 * time.Second
+	UpstreamIdleConnTimeout = 90 * time.Second
+	UpstreamTLSHandshake    = 5 * time.Second
+	UpstreamExpectContinue  = 1 * time.Second
 )
 
 // NewUpstreamTransport returns an *http.Transport with timeout limits suitable
 // for an on-host PowerDNS. Exported so cmd/ can override if needed.
 func NewUpstreamTransport() *http.Transport {
 	return &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		// No Proxy: the upstream is always the configured loopback pdns.
+		// Honoring HTTP_PROXY/HTTPS_PROXY from the environment would silently
+		// misroute the master-key'd request through a corporate proxy.
 		DialContext: (&net.Dialer{
 			Timeout:   UpstreamDialTimeout,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		MaxIdleConns:          100,
+		MaxIdleConns: 100,
+		// Single upstream host; the default per-host cap of 2 would throttle
+		// idle-connection reuse under concurrency.
+		MaxIdleConnsPerHost:   100,
 		IdleConnTimeout:       UpstreamIdleConnTimeout,
 		TLSHandshakeTimeout:   UpstreamTLSHandshake,
 		ExpectContinueTimeout: UpstreamExpectContinue,
@@ -78,12 +83,19 @@ func New(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 			cur := s.cfg.Load()
 			pr.SetURL(upstreamURL)
 			pr.Out.Header.Set("X-API-Key", cur.Upstream.MasterKey)
+			// Let the transport own content negotiation: with no inbound
+			// Accept-Encoding it transparently gzips and decodes, so
+			// ModifyResponse always sees a decoded body it can filter. Dropping
+			// any inbound value also stops a client smuggling e.g. "br" to
+			// hand us an undecodable zone body.
+			pr.Out.Header.Del("Accept-Encoding")
 			if rl := logging.FromContext(pr.In.Context()); rl != nil {
 				pr.Out.Header.Set("X-Request-Id", rl.ID)
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode >= 500 {
+			switch {
+			case resp.StatusCode >= 500:
 				logger.LogAttrs(resp.Request.Context(), slog.LevelWarn, "upstream 5xx",
 					slog.Int("upstream_status", resp.StatusCode))
 				_ = resp.Body.Close()
@@ -101,7 +113,23 @@ func New(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 				resp.Body = io.NopCloser(bytes.NewReader(body))
 				resp.ContentLength = int64(len(body))
 				resp.Uncompressed = true
+			case resp.StatusCode == http.StatusOK && isZoneGet(resp.Request):
+				// A GET-zone 200 carries every rrset in the zone; filter it down
+				// to this app's scope. On any failure, return the error so the
+				// ErrorHandler writes a clean 502 — the unfiltered body is never
+				// copied to the client (fail closed).
+				if err := filterZoneResponse(resp); err != nil {
+					logger.LogAttrs(resp.Request.Context(), slog.LevelWarn,
+						"zone response filtering failed", slog.String("err", err.Error()))
+					return err
+				}
 			}
+
+			// Defense in depth: the master key is only ever set on the OUTBOUND
+			// request and pdns does not echo it, but make certain it can never
+			// traverse the response path, on any status.
+			scrubResponseSecrets(resp)
+
 			if rl := logging.FromContext(resp.Request.Context()); rl != nil {
 				rl.SetStatus(resp.StatusCode)
 			}
@@ -197,10 +225,20 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 		r.Header.Del("Transfer-Encoding")
+	} else {
+		// No supported non-PATCH endpoint takes a body; drop it so a client
+		// cannot stream an uncapped body to pdns through an allowed GET.
+		r.Body = http.NoBody
+		r.ContentLength = 0
+		r.Header.Del("Transfer-Encoding")
 	}
 
 	// Strip any inbound X-API-Key so we own it via Rewrite.
 	r.Header.Del("X-API-Key")
+
+	// Carry the authenticated app into the response path so ModifyResponse can
+	// filter a GET-zone response down to this app's allowed_records.
+	r = r.WithContext(withApp(r.Context(), app))
 
 	s.rp.ServeHTTP(w, r)
 }

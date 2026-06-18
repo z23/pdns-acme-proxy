@@ -21,11 +21,16 @@ make build
 sudo install -d -m 0700 /etc/pdns-acme-proxy
 sudo install -m 0600 examples/config.yaml /etc/pdns-acme-proxy/config.yaml
 
+# Edit it: set a real master_key and per-app keys. The shipped placeholders are
+# intentionally too short, so the proxy refuses to start until you do. Generate
+# keys with e.g. `openssl rand -base64 32`.
+sudoedit /etc/pdns-acme-proxy/config.yaml
+
 # Run
 ./bin/pdns-acme-proxy -config /etc/pdns-acme-proxy/config.yaml
 
-# Smoke-test
-curl -H 'X-API-Key: app1-secret-key-at-least-24-chars' \
+# Smoke-test (use the app key you just configured)
+curl -H 'X-API-Key: <your-app1-key>' \
      http://127.0.0.1:8081/api/v1/servers/localhost/zones
 ```
 
@@ -57,10 +62,10 @@ apps:
 Refuses to start if any of:
 
 - `upstream.url` is empty or not an absolute URL
-- master key is empty (set in config or env)
+- master key is empty, or shorter than 24 characters after trimming whitespace (set in config or env)
 - `log_level` is not one of debug/info/warn/error
 - no apps defined
-- any app has an empty name, missing/short (<24 chars) key, or empty `allowed_records`
+- any app has an empty name, missing/short (<24 chars) key, a key with leading/trailing whitespace, or empty `allowed_records`
 - two apps share a name or a key
 - any `allowed_records` entry is missing `name` or `type`
 
@@ -82,12 +87,12 @@ Only the subset of the pdns REST API that `libdns/powerdns` (the library `caddy-
 | Method | Path | Behaviour |
 |---|---|---|
 | `GET` | `/api/v1/servers/localhost/zones` | Allowed for any authenticated key |
-| `GET` | `/api/v1/servers/localhost/zones/{zone_id}` | Allowed if at least one of the key's `allowed_records` falls within `{zone_id}` |
+| `GET` | `/api/v1/servers/localhost/zones/{zone_id}` | Allowed if at least one of the key's `allowed_records` falls within `{zone_id}`. **The response is filtered to only the key's `allowed_records`** — every other rrset in the zone is stripped before it reaches the client, so a key cannot read another app's records or the zone's other record types. |
 | `PATCH` | `/api/v1/servers/localhost/zones/{zone_id}` | Body parsed; every `rrset` must match one of the key's `(name, type)` pairs, else 403 (no partial forward) |
 | `GET` | `/healthz` | 200 OK, no auth, no upstream call |
 | anything else | — | 403 |
 
-PATCH bodies above 1 MiB are rejected with 400 `malformed_body`.
+PATCH bodies above 1 MiB are rejected with 400 `malformed_body`. Bodies on non-PATCH requests are dropped before forwarding upstream — no supported endpoint other than PATCH carries one.
 
 ## Security model
 
@@ -119,6 +124,7 @@ See `examples/Caddyfile.web-app.example` and `examples/Caddyfile.pdns-host.examp
 - **`X-Forwarded-For`**: the first entry is treated as `remote_addr` for logging.
 - **Exit codes**: 0 on graceful shutdown; non-zero on config-load failure or listener error.
 - **Keys never appear in logs**, not even at debug level.
+- **`/healthz` is liveness-only**: it returns 200 without contacting upstream pdns, so it stays 200 even when pdns is down (real requests then 502). Don't gate a load balancer that can't tolerate transient 502s on it.
 
 ## Testing
 

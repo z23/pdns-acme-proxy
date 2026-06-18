@@ -148,6 +148,12 @@ func (c *Config) Validate() error {
 	if c.Upstream.MasterKey == "" {
 		return fmt.Errorf("upstream.master_key is empty (set in config or %s)", EnvMasterKey)
 	}
+	// The master key is the most powerful credential in the system; hold it to
+	// at least the same length floor as the per-app keys. TrimSpace so an
+	// all-whitespace value cannot pass the empty check above.
+	if len(strings.TrimSpace(c.Upstream.MasterKey)) < MinKeyLength {
+		return fmt.Errorf("upstream.master_key must be at least %d characters", MinKeyLength)
+	}
 
 	switch strings.ToLower(c.LogLevel) {
 	case "debug", "info", "warn", "error":
@@ -170,6 +176,15 @@ func (c *Config) Validate() error {
 		}
 		seenName[a.Name] = struct{}{}
 
+		// Reject surrounding whitespace outright rather than trimming for some
+		// checks but not others. LookupApp compares the stored key verbatim, so
+		// a padded key would (a) be a secret clients could never present, and
+		// (b) evade the duplicate check against a logically identical un-padded
+		// key. Requiring the stored form to equal its trimmed form keeps
+		// validation, storage, and lookup on the same value.
+		if strings.TrimSpace(a.Key) != a.Key {
+			return fmt.Errorf("apps[%d] %q: key must not have leading or trailing whitespace", i, a.Name)
+		}
 		if len(a.Key) < MinKeyLength {
 			return fmt.Errorf("apps[%d] %q: key must be at least %d characters", i, a.Name, MinKeyLength)
 		}

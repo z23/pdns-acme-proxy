@@ -10,6 +10,13 @@ coverage.html
 examples/acceptance/proxy.log
 examples/acceptance/*.bak
 
+# Working config with real secrets — never commit. Root-anchored so the
+# deliberately-tracked examples/**/config.yaml are unaffected.
+/config.yaml
+/config.*.yaml
+*.local.yaml
+/.env
+
 # Editor / IDE
 .idea/
 .vscode/

@@ -170,6 +170,29 @@ func TestProxy_GETZone_UnexpectedContentEncoding_FailsClosed502(t *testing.T) {
 	}
 }
 
+func TestProxy_GETZone_IdentityContentEncoding_Filtered(t *testing.T) {
+	// "identity" is the explicit "no encoding" token; some stacks emit it for
+	// uncompressed bodies. It must be treated like an absent header and the
+	// body still filtered, not failed closed.
+	u := newUpstream(t)
+	u.respond = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "Identity")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, zoneFixture)
+	}
+	s := newServerHarness(t, u.server.URL)
+
+	resp := do(t, s.Handler(), "GET", zoneGetPath, app1Key, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	if bytes.Contains(body, []byte("app2-secret-token")) {
+		t.Errorf("foreign rrset leaked through identity-encoded response:\n%s", body)
+	}
+}
+
 func TestProxy_GETZone_BodyTooLarge_FailsClosed502(t *testing.T) {
 	u := newUpstream(t)
 	u.respond = func(w http.ResponseWriter, r *http.Request) {

@@ -48,6 +48,7 @@ func TestValidate_Failures(t *testing.T) {
 		{"no apps", func(c *Config) { c.Apps = nil }, "at least one app"},
 		{"empty app name", func(c *Config) { c.Apps[0].Name = "" }, "name is required"},
 		{"short key", func(c *Config) { c.Apps[0].Key = "tooshort" }, "at least"},
+		{"whitespace-padded key", func(c *Config) { c.Apps[0].Key = "  " + c.Apps[0].Key + "  " }, "whitespace"},
 		{"duplicate name", func(c *Config) {
 			c.Apps = append(c.Apps, App{
 				Name: "app1", Key: "another-key-at-least-32-characters-long",

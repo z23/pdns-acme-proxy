@@ -62,10 +62,10 @@ apps:
 Refuses to start if any of:
 
 - `upstream.url` is empty or not an absolute URL
-- master key is empty (set in config or env)
+- master key is empty, or shorter than 24 characters after trimming whitespace (set in config or env)
 - `log_level` is not one of debug/info/warn/error
 - no apps defined
-- any app has an empty name, missing/short (<24 chars) key, or empty `allowed_records`
+- any app has an empty name, missing/short (<24 chars) key, a key with leading/trailing whitespace, or empty `allowed_records`
 - two apps share a name or a key
 - any `allowed_records` entry is missing `name` or `type`
 

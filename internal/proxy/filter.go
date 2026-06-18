@@ -118,9 +118,11 @@ func isZoneGet(req *http.Request) bool {
 // error paths it leaves resp.Body open for the ReverseProxy to close.
 func filterZoneResponse(resp *http.Response) error {
 	// The transport was asked to hand us a decoded body (Accept-Encoding is
-	// stripped outbound). If a content encoding survives we cannot parse it —
-	// fail closed rather than pass the raw body through.
-	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+	// stripped outbound). If a real content encoding survives we cannot parse
+	// it — fail closed rather than pass the raw body through. "identity" is the
+	// explicit "no encoding" token (RFC 9110) that some stacks emit for
+	// uncompressed bodies, so treat it like an absent header.
+	if ce := resp.Header.Get("Content-Encoding"); ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {
 		return fmt.Errorf("unexpected content-encoding %q on zone response", ce)
 	}
 	app := appFromContext(resp.Request.Context())

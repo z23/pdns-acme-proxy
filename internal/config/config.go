@@ -176,7 +176,16 @@ func (c *Config) Validate() error {
 		}
 		seenName[a.Name] = struct{}{}
 
-		if len(strings.TrimSpace(a.Key)) < MinKeyLength {
+		// Reject surrounding whitespace outright rather than trimming for some
+		// checks but not others. LookupApp compares the stored key verbatim, so
+		// a padded key would (a) be a secret clients could never present, and
+		// (b) evade the duplicate check against a logically identical un-padded
+		// key. Requiring the stored form to equal its trimmed form keeps
+		// validation, storage, and lookup on the same value.
+		if strings.TrimSpace(a.Key) != a.Key {
+			return fmt.Errorf("apps[%d] %q: key must not have leading or trailing whitespace", i, a.Name)
+		}
+		if len(a.Key) < MinKeyLength {
 			return fmt.Errorf("apps[%d] %q: key must be at least %d characters", i, a.Name, MinKeyLength)
 		}
 		if _, dup := seenKey[a.Key]; dup {

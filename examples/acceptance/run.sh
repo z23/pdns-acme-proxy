@@ -17,9 +17,9 @@ ACC="$ROOT/examples/acceptance"
 LOG="$ACC/proxy.log"
 CONFIG="$ACC/config.yaml"
 
-APP1_KEY="app1-key-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-APP2_KEY="app2-key-bbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-MASTER="the-real-pdns-master-key-acceptance"
+APP1_KEY="acceptance-fixture-app1-dummy-key"
+APP2_KEY="acceptance-fixture-app2-dummy-key"
+MASTER="acceptance-fixture-not-a-real-secret"
 
 PROXY_URL="http://127.0.0.1:18081"
 PDNS_URL="http://127.0.0.1:18082"

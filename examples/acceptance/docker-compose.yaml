@@ -10,10 +10,10 @@ services:
     container_name: pdns-acme-proxy-acceptance-pdns
     restart: "no"
     environment:
-      PDNS_AUTH_API_KEY: "the-real-pdns-master-key-acceptance"
+      PDNS_AUTH_API_KEY: "acceptance-fixture-not-a-real-secret"
     command:
       - --api=yes
-      - --api-key=the-real-pdns-master-key-acceptance
+      - --api-key=acceptance-fixture-not-a-real-secret
       - --webserver=yes
       - --webserver-address=0.0.0.0
       - --webserver-port=8081

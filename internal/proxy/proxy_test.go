@@ -70,9 +70,12 @@ func newUpstream(t *testing.T) *upstreamStub {
 	return u
 }
 
-func (u *upstreamStub) Hits() int            { return int(u.hits.Load()) }
-func (u *upstreamStub) LastBody() []byte     { v, _ := u.lastBody.Load().([]byte); return v }
-func (u *upstreamStub) LastHeaders() http.Header { v, _ := u.lastHeaders.Load().(http.Header); return v }
+func (u *upstreamStub) Hits() int        { return int(u.hits.Load()) }
+func (u *upstreamStub) LastBody() []byte { v, _ := u.lastBody.Load().([]byte); return v }
+func (u *upstreamStub) LastHeaders() http.Header {
+	v, _ := u.lastHeaders.Load().(http.Header)
+	return v
+}
 
 func newServerHarness(t *testing.T, upstreamURL string) *Server {
 	t.Helper()

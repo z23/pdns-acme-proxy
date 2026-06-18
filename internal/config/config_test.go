@@ -42,6 +42,8 @@ func TestValidate_Failures(t *testing.T) {
 		{"empty upstream url", func(c *Config) { c.Upstream.URL = "" }, "upstream.url"},
 		{"non-absolute upstream url", func(c *Config) { c.Upstream.URL = "/no-scheme" }, "absolute"},
 		{"empty master key", func(c *Config) { c.Upstream.MasterKey = "" }, "master_key"},
+		{"short master key", func(c *Config) { c.Upstream.MasterKey = "short" }, "master_key must be at least"},
+		{"whitespace master key", func(c *Config) { c.Upstream.MasterKey = strings.Repeat(" ", 40) }, "master_key must be at least"},
 		{"bad log level", func(c *Config) { c.LogLevel = "trace" }, "log_level"},
 		{"no apps", func(c *Config) { c.Apps = nil }, "at least one app"},
 		{"empty app name", func(c *Config) { c.Apps[0].Name = "" }, "name is required"},

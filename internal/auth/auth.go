@@ -5,7 +5,6 @@ package auth
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"net/url"
 	"strings"
 
 	"github.com/z23/pdns-acme-proxy/internal/config"
@@ -52,14 +51,15 @@ func LookupApp(apps []config.App, presentedKey string) *config.App {
 // app == nil ⇒ 401. body is required for PATCH; otherwise ignored.
 //
 // Endpoints handled:
-//   GET  /api/v1/servers/localhost/zones                    → allow
-//   GET  /api/v1/servers/localhost/zones/{zone_id}           → allow if any
-//        allowed record name is within zone_id (suffix match)
-//   PATCH /api/v1/servers/localhost/zones/{zone_id}          → parse body,
-//        every rrset must be in allowed_records (all-or-nothing)
-//   GET  /healthz                                            → callers should
-//        short-circuit before reaching Decide; included here as allow
-//   anything else                                            → 403
+//
+//	GET  /api/v1/servers/localhost/zones                    → allow
+//	GET  /api/v1/servers/localhost/zones/{zone_id}           → allow if any
+//	     allowed record name is within zone_id (suffix match)
+//	PATCH /api/v1/servers/localhost/zones/{zone_id}          → parse body,
+//	     every rrset must be in allowed_records (all-or-nothing)
+//	GET  /healthz                                            → callers should
+//	     short-circuit before reaching Decide; included here as allow
+//	anything else                                            → 403
 func Decide(app *config.App, method, path string, body []byte) Decision {
 	if app == nil {
 		return deny(401, ReasonUnknownKey, "invalid api key")
@@ -69,21 +69,11 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 		return allow()
 	}
 
-	zonesBase := "/api/v1/servers/localhost/zones"
-
 	if path == zonesBase && method == "GET" {
 		return allow()
 	}
 
-	if strings.HasPrefix(path, zonesBase+"/") {
-		zoneID := strings.TrimPrefix(path, zonesBase+"/")
-		// Some pdns clients append "/export" etc; we only support the bare
-		// zone id form.
-		if strings.ContainsRune(zoneID, '/') {
-			return deny(403, ReasonEndpointNotAllowed, "endpoint not supported")
-		}
-		zoneID = normalizeZoneID(zoneID)
-
+	if zoneID, ok := ZoneIDFromPath(path); ok {
 		switch method {
 		case "GET":
 			if zoneInScope(app, zoneID) {
@@ -100,12 +90,37 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 	return deny(403, ReasonEndpointNotAllowed, "endpoint not supported")
 }
 
-// normalizeZoneID URL-decodes the path segment, then applies the same
-// lowercase + trailing-dot normalization used for record names.
-func normalizeZoneID(s string) string {
-	if dec, err := url.PathUnescape(s); err == nil {
-		s = dec
+// zonesBase is the pdns zones collection path. ZoneIDFromPath and Decide share
+// it so the zone-by-id segmentation cannot drift from the response-filtering
+// path predicate in the proxy package.
+const zonesBase = "/api/v1/servers/localhost/zones"
+
+// ZoneIDFromPath reports whether path is a bare zone-by-id request
+// (/api/v1/servers/localhost/zones/{zone_id} with no further segment) and, if
+// so, returns the normalized zone id. The collection path (.../zones) and any
+// sub-resource (.../zones/{id}/export) return ok=false. A degenerate empty or
+// root (".") zone id also returns ok=false so callers deny it — an empty id
+// would otherwise match every record via the trailing-dot suffix check.
+func ZoneIDFromPath(path string) (zoneID string, ok bool) {
+	if !strings.HasPrefix(path, zonesBase+"/") {
+		return "", false
 	}
+	id := strings.TrimPrefix(path, zonesBase+"/")
+	if strings.ContainsRune(id, '/') {
+		return "", false
+	}
+	id = normalizeZoneID(id)
+	if id == "" || id == "." {
+		return "", false
+	}
+	return id, true
+}
+
+// normalizeZoneID applies the same lowercase + trailing-dot normalization used
+// for record names. The path segment handed to Decide is r.URL.Path, which
+// net/http has already URL-decoded once; we must NOT decode again, or auth
+// would evaluate a different zone string than the one forwarded upstream.
+func normalizeZoneID(s string) string {
 	return config.NormalizeName(s)
 }
 
@@ -140,7 +155,7 @@ func decidePatch(app *config.App, body []byte) Decision {
 	for _, rs := range pb.RRSets {
 		name := config.NormalizeName(rs.Name)
 		recType := strings.ToUpper(strings.TrimSpace(rs.Type))
-		if !recordAllowed(app, name, recType) {
+		if !RecordAllowed(app, name, recType) {
 			return deny(403, ReasonRecordNotAllowed,
 				"record not allowed: "+name+" "+recType)
 		}
@@ -148,7 +163,12 @@ func decidePatch(app *config.App, body []byte) Decision {
 	return allow()
 }
 
-func recordAllowed(app *config.App, name, recType string) bool {
+// RecordAllowed reports whether (name, recType) is in the app's allowed_records.
+// Both arguments must already be normalized by the caller (config.NormalizeName
+// for the name, uppercased+trimmed type), matching how config stores them. The
+// proxy reuses this to filter GET-zone responses with the exact same matching
+// the PATCH gate uses.
+func RecordAllowed(app *config.App, name, recType string) bool {
 	for _, r := range app.AllowedRecords {
 		if r.Name == name && r.Type == recType {
 			return true

@@ -148,6 +148,12 @@ func (c *Config) Validate() error {
 	if c.Upstream.MasterKey == "" {
 		return fmt.Errorf("upstream.master_key is empty (set in config or %s)", EnvMasterKey)
 	}
+	// The master key is the most powerful credential in the system; hold it to
+	// at least the same length floor as the per-app keys. TrimSpace so an
+	// all-whitespace value cannot pass the empty check above.
+	if len(strings.TrimSpace(c.Upstream.MasterKey)) < MinKeyLength {
+		return fmt.Errorf("upstream.master_key must be at least %d characters", MinKeyLength)
+	}
 
 	switch strings.ToLower(c.LogLevel) {
 	case "debug", "info", "warn", "error":
@@ -170,7 +176,7 @@ func (c *Config) Validate() error {
 		}
 		seenName[a.Name] = struct{}{}
 
-		if len(a.Key) < MinKeyLength {
+		if len(strings.TrimSpace(a.Key)) < MinKeyLength {
 			return fmt.Errorf("apps[%d] %q: key must be at least %d characters", i, a.Name, MinKeyLength)
 		}
 		if _, dup := seenKey[a.Key]; dup {

@@ -45,11 +45,13 @@ func twoAppConfig(upstreamURL string) *config.Config {
 
 // upstreamStub captures everything the proxy forwarded.
 type upstreamStub struct {
-	server      *httptest.Server
-	hits        atomic.Int32
-	lastBody    atomic.Value // []byte
-	lastHeaders atomic.Value // http.Header
-	respond     func(w http.ResponseWriter, r *http.Request)
+	server         *httptest.Server
+	hits           atomic.Int32
+	lastBody       atomic.Value // []byte
+	lastHeaders    atomic.Value // http.Header
+	lastMethod     atomic.Value // string
+	lastRequestURI atomic.Value // string
+	respond        func(w http.ResponseWriter, r *http.Request)
 }
 
 func newUpstream(t *testing.T) *upstreamStub {
@@ -61,6 +63,8 @@ func newUpstream(t *testing.T) *upstreamStub {
 	}
 	u.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.hits.Add(1)
+		u.lastMethod.Store(r.Method)
+		u.lastRequestURI.Store(r.URL.RequestURI())
 		b, _ := io.ReadAll(r.Body)
 		u.lastBody.Store(append([]byte(nil), b...))
 		u.lastHeaders.Store(r.Header.Clone())
@@ -74,6 +78,14 @@ func (u *upstreamStub) Hits() int        { return int(u.hits.Load()) }
 func (u *upstreamStub) LastBody() []byte { v, _ := u.lastBody.Load().([]byte); return v }
 func (u *upstreamStub) LastHeaders() http.Header {
 	v, _ := u.lastHeaders.Load().(http.Header)
+	return v
+}
+func (u *upstreamStub) LastMethod() string {
+	v, _ := u.lastMethod.Load().(string)
+	return v
+}
+func (u *upstreamStub) LastRequestURI() string {
+	v, _ := u.lastRequestURI.Load().(string)
 	return v
 }
 
@@ -218,6 +230,130 @@ func TestProxy_APIDiscovery_NearbyRoutesRemainDenied(t *testing.T) {
 	}
 	if u.Hits() != 0 {
 		t.Errorf("denied discovery-adjacent routes must not call upstream; hits = %d", u.Hits())
+	}
+}
+
+func TestProxy_Notify_InScopeForwardedWithoutBody(t *testing.T) {
+	u := newUpstream(t)
+	s := newServerHarness(t, u.server.URL)
+	path := "/api/v1/servers/localhost/zones/example.com./notify"
+
+	resp := do(t, s.Handler(), http.MethodPut, path, app1Key, []byte("must not be forwarded"))
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 200; body = %s", resp.StatusCode, body)
+	}
+	if u.Hits() != 1 {
+		t.Fatalf("upstream hits = %d, want 1", u.Hits())
+	}
+	if got := u.LastMethod(); got != http.MethodPut {
+		t.Errorf("upstream method = %q, want PUT", got)
+	}
+	if got := u.LastRequestURI(); got != path {
+		t.Errorf("upstream request URI = %q, want %q", got, path)
+	}
+	if got := u.LastHeaders().Get("X-API-Key"); got != masterKey {
+		t.Errorf("upstream X-API-Key = %q, want master key", got)
+	}
+	if got := u.LastBody(); len(got) != 0 {
+		t.Errorf("upstream received %d body bytes, want 0", len(got))
+	}
+	if cl := u.LastHeaders().Get("Content-Length"); cl != "" && cl != "0" {
+		t.Errorf("upstream Content-Length = %q, want empty or 0", cl)
+	}
+}
+
+func TestProxy_Notify_UpstreamValidationErrorPassedThrough(t *testing.T) {
+	const upstreamError = `{"error":"Cannot notify this zone"}`
+	u := newUpstream(t)
+	u.respond = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, upstreamError)
+	}
+	s := newServerHarness(t, u.server.URL)
+
+	resp := do(t, s.Handler(), http.MethodPut,
+		"/api/v1/servers/localhost/zones/example.com./notify", app1Key, nil)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(body)) != upstreamError {
+		t.Errorf("body = %s, want %s", body, upstreamError)
+	}
+}
+
+func TestProxy_Notify_DeniedRequestsNeverReachUpstream(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		key    string
+		status int
+	}{
+		{
+			name: "unknown key", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/example.com./notify",
+			key:  "not-a-real-key", status: http.StatusUnauthorized,
+		},
+		{
+			name: "zone out of scope", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/other.com./notify",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+		{
+			name: "wrong method", method: http.MethodGet,
+			path: "/api/v1/servers/localhost/zones/example.com./notify",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+		{
+			name: "query string", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/example.com./notify?unexpected=1",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+		{
+			name: "empty query string", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/example.com./notify?",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+		{
+			name: "trailing slash", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/example.com./notify/",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+		{
+			name: "rectify", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/example.com./rectify",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+		{
+			name: "bare zone put", method: http.MethodPut,
+			path: "/api/v1/servers/localhost/zones/example.com.",
+			key:  app1Key, status: http.StatusForbidden,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := newUpstream(t)
+			s := newServerHarness(t, u.server.URL)
+			resp := do(t, s.Handler(), tt.method, tt.path, tt.key, nil)
+			_ = resp.Body.Close()
+			if resp.StatusCode != tt.status {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tt.status)
+			}
+			if u.Hits() != 0 {
+				t.Errorf("denied request reached upstream; hits = %d", u.Hits())
+			}
+		})
 	}
 }
 

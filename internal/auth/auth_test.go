@@ -189,6 +189,36 @@ func TestDecide(t *testing.T) {
 			wantAllow: true,
 		},
 		{
+			name: "PUT notify for zone in scope",
+			app:  appFixture(), method: "PUT", path: "/api/v1/servers/localhost/zones/example.com./notify",
+			wantAllow: true,
+		},
+		{
+			name: "PUT notify accepts normalized zone id",
+			app:  appFixture(), method: "PUT", path: "/api/v1/servers/localhost/zones/EXAMPLE.COM/notify",
+			wantAllow: true,
+		},
+		{
+			name: "PUT notify for zone out of scope",
+			app:  appFixture(), method: "PUT", path: "/api/v1/servers/localhost/zones/other.com./notify",
+			wantStatus: 403, wantDenyReason: ReasonRecordNotAllowed,
+		},
+		{
+			name: "GET notify is unsupported",
+			app:  appFixture(), method: "GET", path: "/api/v1/servers/localhost/zones/example.com./notify",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "PUT notify trailing slash is unsupported",
+			app:  appFixture(), method: "PUT", path: "/api/v1/servers/localhost/zones/example.com./notify/",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "PUT rectify remains unsupported",
+			app:  appFixture(), method: "PUT", path: "/api/v1/servers/localhost/zones/example.com./rectify",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
 			name: "PATCH malformed JSON",
 			app:  appFixture(), method: "PATCH", path: "/api/v1/servers/localhost/zones/example.com.",
 			body:       []byte(`{not json`),
@@ -244,6 +274,32 @@ func TestDecide(t *testing.T) {
 			}
 			if got.DenyReason != c.wantDenyReason {
 				t.Errorf("deny_reason: want %q, got %q", c.wantDenyReason, got.DenyReason)
+			}
+		})
+	}
+}
+
+func TestNotifyZoneIDFromPath(t *testing.T) {
+	cases := []struct {
+		path   string
+		wantID string
+		wantOK bool
+	}{
+		{"/api/v1/servers/localhost/zones/example.com./notify", "example.com.", true},
+		{"/api/v1/servers/localhost/zones/example.com/notify", "example.com.", true},
+		{"/api/v1/servers/localhost/zones/EXAMPLE.COM/notify", "example.com.", true},
+		{"/api/v1/servers/localhost/zones/example.com./notify/", "", false},
+		{"/api/v1/servers/localhost/zones/example.com./rectify", "", false},
+		{"/api/v1/servers/localhost/zones/example.com./nested/notify", "", false},
+		{"/api/v1/servers/localhost/zones//notify", "", false},
+		{"/api/v1/servers/localhost/zones/./notify", "", false},
+		{"/api/v1/servers/localhost/zones/example.com.", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.path, func(t *testing.T) {
+			id, ok := NotifyZoneIDFromPath(c.path)
+			if ok != c.wantOK || id != c.wantID {
+				t.Errorf("NotifyZoneIDFromPath(%q) = (%q, %v), want (%q, %v)", c.path, id, ok, c.wantID, c.wantOK)
 			}
 		})
 	}

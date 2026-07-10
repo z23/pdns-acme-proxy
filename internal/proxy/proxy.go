@@ -225,6 +225,12 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.deny(w, rl, d.Status, d.DenyReason, d.Message)
 		return
 	}
+	if _, ok := auth.NotifyZoneIDFromPath(r.URL.Path); ok && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
+		// PowerDNS defines no query parameters for notify. Keep this side-effecting
+		// operation exact rather than forwarding an unrecognized variant.
+		s.deny(w, rl, http.StatusForbidden, auth.ReasonEndpointNotAllowed, "endpoint not supported")
+		return
+	}
 	if auth.IsAPIDiscovery(r.Method, r.URL.Path) {
 		// Advertise the API surface implemented by this proxy rather than
 		// forwarding discovery upstream. This keeps discovery stable if a future

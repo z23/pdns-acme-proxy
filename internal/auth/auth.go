@@ -59,6 +59,8 @@ func LookupApp(apps []config.App, presentedKey string) *config.App {
 //	     allowed record name is within zone_id (suffix match)
 //	PATCH /api/v1/servers/localhost/zones/{zone_id}          → parse body,
 //	     every rrset must be in allowed_records (all-or-nothing)
+//	PUT  /api/v1/servers/localhost/zones/{zone_id}/notify    → allow if any
+//	     allowed record name is within zone_id
 //	GET  /healthz                                            → callers should
 //	     short-circuit before reaching Decide; included here as allow
 //	anything else                                            → 403
@@ -76,6 +78,16 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 
 	if path == zonesBase && method == "GET" {
 		return allow()
+	}
+
+	if zoneID, ok := NotifyZoneIDFromPath(path); ok {
+		if method != "PUT" {
+			return deny(403, ReasonEndpointNotAllowed, "endpoint not supported")
+		}
+		if zoneInScope(app, zoneID) {
+			return allow()
+		}
+		return deny(403, ReasonRecordNotAllowed, "no records in this zone are in your scope")
 	}
 
 	if zoneID, ok := ZoneIDFromPath(path); ok {
@@ -106,6 +118,25 @@ func IsAPIDiscovery(method, path string) bool {
 // it so the zone-by-id segmentation cannot drift from the response-filtering
 // path predicate in the proxy package.
 const zonesBase = "/api/v1/servers/localhost/zones"
+
+// NotifyZoneIDFromPath reports whether path is the exact zone notify
+// subresource and, if so, returns the normalized zone id. It deliberately
+// rejects any other zone subresource or additional path segment.
+func NotifyZoneIDFromPath(path string) (zoneID string, ok bool) {
+	const suffix = "/notify"
+	if !strings.HasPrefix(path, zonesBase+"/") || !strings.HasSuffix(path, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(path, zonesBase+"/"), suffix)
+	if id == "" || strings.ContainsRune(id, '/') {
+		return "", false
+	}
+	id = normalizeZoneID(id)
+	if id == "" || id == "." {
+		return "", false
+	}
+	return id, true
+}
 
 // ZoneIDFromPath reports whether path is a bare zone-by-id request
 // (/api/v1/servers/localhost/zones/{zone_id} with no further segment) and, if

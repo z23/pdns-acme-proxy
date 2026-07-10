@@ -90,10 +90,11 @@ Only the subset of the pdns REST API used by the supported ACME DNS clients is e
 | `GET` | `/api/v1/servers/localhost/zones` | Allowed for any authenticated key |
 | `GET` | `/api/v1/servers/localhost/zones/{zone_id}` | Allowed if at least one of the key's `allowed_records` falls within `{zone_id}`. **The response is filtered to only the key's `allowed_records`** — every other rrset in the zone is stripped before it reaches the client, so a key cannot read another app's records or the zone's other record types. |
 | `PATCH` | `/api/v1/servers/localhost/zones/{zone_id}` | Body parsed; every `rrset` must match one of the key's `(name, type)` pairs, else 403 (no partial forward) |
+| `PUT` | `/api/v1/servers/localhost/zones/{zone_id}/notify` | Allowed only for an authenticated key with at least one `allowed_records` entry in `{zone_id}`; forwarded to pdns without a request body |
 | `GET` | `/healthz` | 200 OK, no auth, no upstream call |
 | anything else | — | 403 |
 
-PATCH bodies above 1 MiB are rejected with 400 `malformed_body`. Bodies on non-PATCH requests are dropped before forwarding upstream — no supported endpoint other than PATCH carries one.
+PATCH bodies above 1 MiB are rejected with 400 `malformed_body`. Bodies on non-PATCH requests, including zone-notify requests, are dropped before forwarding upstream — no supported endpoint other than PATCH carries one.
 
 ## Security model
 
@@ -111,7 +112,7 @@ The proxy is **not** a TLS terminator, rate limiter, or general pdns multitenanc
 - **No rate limiting.** Put one in the fronting Caddy if needed.
 - `allowed_records` entries are **exact matches** — no globs or regex.
 - The proxy does **not** terminate TLS. Run behind a real reverse proxy for that.
-- lego-based clients currently support PowerDNS zones whose `kind` is `Native`. For `Master` and `Slave` zones, lego sends `PUT /api/v1/servers/localhost/zones/{zone_id}/notify` after updating the record; that endpoint is intentionally not exposed by the proxy.
+- Zone-notify authorization is necessarily zone-scoped: a key with any allowed record in a zone can trigger DNS NOTIFY for that zone. The request carries no body, and no other zone actions are exposed.
 
 ## Caddy integration
 
@@ -145,7 +146,9 @@ PDNS_SERVER_NAME=localhost
 PDNS_API_VERSION=1
 ```
 
-This integration currently supports `Native` PowerDNS zones. lego issues a zone-notify request for `Master` and `Slave` zones, and the proxy does not expose that operation.
+This integration supports `Native`, `Master`, and `Slave` PowerDNS zones. lego skips notification for `Native` zones; after updating a `Master` or `Slave` zone it calls `PUT /api/v1/servers/localhost/zones/{zone_id}/notify`. The proxy permits that call only when the app key has an allowed record in the zone and forwards it without a request body.
+
+PowerDNS accepts the notify operation only for `Master` or `Slave` zones with the corresponding primary or secondary service enabled. `Slave` zones also require renotify to be enabled: set `secondary-do-renotify=yes` (`slave-renotify=yes` before PowerDNS 4.5), or set the zone's `SLAVE-RENOTIFY` metadata to `1`.
 
 ## Operational notes
 

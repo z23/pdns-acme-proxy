@@ -52,11 +52,15 @@ func LookupApp(apps []config.App, presentedKey string) *config.App {
 //
 // Endpoints handled:
 //
+//	GET  /api                                                   → allow
+//	     (PowerDNS API version discovery; served locally by proxy)
 //	GET  /api/v1/servers/localhost/zones                    → allow
 //	GET  /api/v1/servers/localhost/zones/{zone_id}           → allow if any
 //	     allowed record name is within zone_id (suffix match)
 //	PATCH /api/v1/servers/localhost/zones/{zone_id}          → parse body,
 //	     every rrset must be in allowed_records (all-or-nothing)
+//	PUT  /api/v1/servers/localhost/zones/{zone_id}/notify    → allow if any
+//	     allowed record name is within zone_id
 //	GET  /healthz                                            → callers should
 //	     short-circuit before reaching Decide; included here as allow
 //	anything else                                            → 403
@@ -68,9 +72,22 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 	if method == "GET" && path == "/healthz" {
 		return allow()
 	}
+	if IsAPIDiscovery(method, path) {
+		return allow()
+	}
 
 	if path == zonesBase && method == "GET" {
 		return allow()
+	}
+
+	if zoneID, ok := NotifyZoneIDFromPath(path); ok {
+		if method != "PUT" {
+			return deny(403, ReasonEndpointNotAllowed, "endpoint not supported")
+		}
+		if zoneInScope(app, zoneID) {
+			return allow()
+		}
+		return deny(403, ReasonRecordNotAllowed, "no records in this zone are in your scope")
 	}
 
 	if zoneID, ok := ZoneIDFromPath(path); ok {
@@ -90,10 +107,40 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 	return deny(403, ReasonEndpointNotAllowed, "endpoint not supported")
 }
 
+// IsAPIDiscovery reports whether method and path identify the exact PowerDNS
+// API version-discovery request used by lego. The proxy serves this response
+// locally because it exposes a fixed, deliberately limited v1 API surface.
+func IsAPIDiscovery(method, path string) bool {
+	return method == "GET" && path == "/api"
+}
+
 // zonesBase is the pdns zones collection path. ZoneIDFromPath and Decide share
 // it so the zone-by-id segmentation cannot drift from the response-filtering
 // path predicate in the proxy package.
 const zonesBase = "/api/v1/servers/localhost/zones"
+
+// NotifyZoneIDFromPath reports whether path is the exact zone notify
+// subresource and, if so, returns the normalized zone id. It deliberately
+// rejects any other zone subresource or additional path segment.
+func NotifyZoneIDFromPath(path string) (zoneID string, ok bool) {
+	const suffix = "/notify"
+	if !strings.HasPrefix(path, zonesBase+"/") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(path, zonesBase+"/")
+	id, found := strings.CutSuffix(rest, suffix)
+	if !found {
+		return "", false
+	}
+	if id == "" || strings.ContainsRune(id, '/') {
+		return "", false
+	}
+	id = normalizeZoneID(id)
+	if id == "" || id == "." {
+		return "", false
+	}
+	return id, true
+}
 
 // ZoneIDFromPath reports whether path is a bare zone-by-id request
 // (/api/v1/servers/localhost/zones/{zone_id} with no further segment) and, if

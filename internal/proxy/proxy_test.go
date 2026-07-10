@@ -119,6 +119,108 @@ func do(t *testing.T, h http.Handler, method, path string, key string, body []by
 	return rec.Result()
 }
 
+func TestProxy_APIDiscovery_AuthenticatedAndLocal(t *testing.T) {
+	u := newUpstream(t)
+	s := newServerHarness(t, u.server.URL)
+
+	resp := do(t, s.Handler(), http.MethodGet, "/api", app1Key, nil)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 200; body = %s", resp.StatusCode, body)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+
+	var versions []struct {
+		URL     string `json:"url"`
+		Version int    `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&versions); err != nil {
+		t.Fatalf("decode discovery response: %v", err)
+	}
+	if len(versions) != 1 || versions[0].URL != "/api/v1" || versions[0].Version != 1 {
+		t.Errorf("versions = %+v, want [{URL:/api/v1 Version:1}]", versions)
+	}
+	if u.Hits() != 0 {
+		t.Errorf("discovery must be served locally; upstream hits = %d", u.Hits())
+	}
+}
+
+func TestProxy_APIDiscovery_LogsLocalSuccess(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	u := newUpstream(t)
+	s, err := New(twoAppConfig(u.server.URL), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := do(t, s.Handler(), http.MethodGet, "/api", app1Key, nil)
+	_ = resp.Body.Close()
+
+	var event struct {
+		App        string `json:"app"`
+		Status     int    `json:"status"`
+		DenyReason string `json:"deny_reason"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
+		t.Fatalf("decode request log: %v\n%s", err, logs.Bytes())
+	}
+	if event.App != "app1" || event.Status != http.StatusOK || event.DenyReason != "" {
+		t.Errorf("request log = %+v, want app1/200 with no denial", event)
+	}
+}
+
+func TestProxy_APIDiscovery_RequiresValidKey(t *testing.T) {
+	u := newUpstream(t)
+	s := newServerHarness(t, u.server.URL)
+
+	for _, key := range []string{"", "not-a-real-key"} {
+		resp := do(t, s.Handler(), http.MethodGet, "/api", key, nil)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("key %q: status = %d, want 401", key, resp.StatusCode)
+		}
+	}
+	if u.Hits() != 0 {
+		t.Errorf("unauthorized discovery must not call upstream; hits = %d", u.Hits())
+	}
+}
+
+func TestProxy_APIDiscovery_NearbyRoutesRemainDenied(t *testing.T) {
+	u := newUpstream(t)
+	s := newServerHarness(t, u.server.URL)
+
+	tests := []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodPost, path: "/api"},
+		{method: http.MethodHead, path: "/api"},
+		{method: http.MethodGet, path: "/api/"},
+		{method: http.MethodGet, path: "/api/foo"},
+		{method: http.MethodGet, path: "/api/v1"},
+		{method: http.MethodGet, path: "/api/v1/api"},
+		{method: http.MethodGet, path: "/api/v1/servers/localhost"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			resp := do(t, s.Handler(), tt.method, tt.path, app1Key, nil)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("status = %d, want 403", resp.StatusCode)
+			}
+		})
+	}
+	if u.Hits() != 0 {
+		t.Errorf("denied discovery-adjacent routes must not call upstream; hits = %d", u.Hits())
+	}
+}
+
 func TestProxy_ValidKeyAllowedPATCH_ForwardsWithMasterKey(t *testing.T) {
 	u := newUpstream(t)
 	s := newServerHarness(t, u.server.URL)

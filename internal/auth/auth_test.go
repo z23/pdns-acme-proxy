@@ -58,6 +58,41 @@ func TestDecide(t *testing.T) {
 
 	cases := []tc{
 		{
+			name: "GET API discovery",
+			app:  appFixture(), method: "GET", path: "/api",
+			wantAllow: true,
+		},
+		{
+			name: "POST API discovery is unsupported",
+			app:  appFixture(), method: "POST", path: "/api",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "HEAD API discovery is unsupported",
+			app:  appFixture(), method: "HEAD", path: "/api",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "API discovery trailing slash is unsupported",
+			app:  appFixture(), method: "GET", path: "/api/",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "API discovery subpath is unsupported",
+			app:  appFixture(), method: "GET", path: "/api/foo",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "versioned API root is unsupported",
+			app:  appFixture(), method: "GET", path: "/api/v1",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "misconfigured versioned discovery path is unsupported",
+			app:  appFixture(), method: "GET", path: "/api/v1/api",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
 			name: "unknown key",
 			app:  nil, method: "GET", path: "/api/v1/servers/localhost/zones",
 			wantStatus: 401, wantDenyReason: ReasonUnknownKey,

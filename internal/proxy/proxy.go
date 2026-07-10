@@ -65,6 +65,11 @@ type Server struct {
 	rp     *httputil.ReverseProxy
 }
 
+type apiVersion struct {
+	URL     string `json:"url"`
+	Version int    `json:"version"`
+}
+
 // New constructs a Server with the given initial config and logger.
 func New(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 	if cfg == nil {
@@ -218,6 +223,18 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	d := auth.Decide(app, r.Method, r.URL.Path, body)
 	if !d.Allow {
 		s.deny(w, rl, d.Status, d.DenyReason, d.Message)
+		return
+	}
+	if auth.IsAPIDiscovery(r.Method, r.URL.Path) {
+		// Advertise the API surface implemented by this proxy rather than
+		// forwarding discovery upstream. This keeps discovery stable if a future
+		// PowerDNS release advertises a version the proxy does not authorize.
+		if rl != nil {
+			rl.SetStatus(http.StatusOK)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode([]apiVersion{{URL: "/api/v1", Version: 1}})
 		return
 	}
 

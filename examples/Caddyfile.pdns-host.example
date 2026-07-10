@@ -22,7 +22,7 @@ pdns.example.com {
 	# No `tls` directive needed.
 
 	# Restrict to the pdns API surface; deny everything else.
-	@api path /api/* /healthz
+	@api path /api /api/* /healthz
 	handle @api {
 		reverse_proxy 127.0.0.1:8081
 	}
@@ -40,7 +40,7 @@ pdns.example.com {
 # 			api_token "{env.PDNS_MASTER_KEY}"
 # 		}
 # 	}
-# 	@api path /api/* /healthz
+# 	@api path /api /api/* /healthz
 # 	handle @api {
 # 		reverse_proxy 127.0.0.1:8081
 # 	}

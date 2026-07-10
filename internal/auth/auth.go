@@ -52,6 +52,8 @@ func LookupApp(apps []config.App, presentedKey string) *config.App {
 //
 // Endpoints handled:
 //
+//	GET  /api                                                   → allow
+//	     (PowerDNS API version discovery; served locally by proxy)
 //	GET  /api/v1/servers/localhost/zones                    → allow
 //	GET  /api/v1/servers/localhost/zones/{zone_id}           → allow if any
 //	     allowed record name is within zone_id (suffix match)
@@ -66,6 +68,9 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 	}
 
 	if method == "GET" && path == "/healthz" {
+		return allow()
+	}
+	if IsAPIDiscovery(method, path) {
 		return allow()
 	}
 
@@ -88,6 +93,13 @@ func Decide(app *config.App, method, path string, body []byte) Decision {
 	}
 
 	return deny(403, ReasonEndpointNotAllowed, "endpoint not supported")
+}
+
+// IsAPIDiscovery reports whether method and path identify the exact PowerDNS
+// API version-discovery request used by lego. The proxy serves this response
+// locally because it exposes a fixed, deliberately limited v1 API surface.
+func IsAPIDiscovery(method, path string) bool {
+	return method == "GET" && path == "/api"
 }
 
 // zonesBase is the pdns zones collection path. ZoneIDFromPath and Decide share

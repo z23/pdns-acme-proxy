@@ -124,10 +124,14 @@ const zonesBase = "/api/v1/servers/localhost/zones"
 // rejects any other zone subresource or additional path segment.
 func NotifyZoneIDFromPath(path string) (zoneID string, ok bool) {
 	const suffix = "/notify"
-	if !strings.HasPrefix(path, zonesBase+"/") || !strings.HasSuffix(path, suffix) {
+	if !strings.HasPrefix(path, zonesBase+"/") {
 		return "", false
 	}
-	id := strings.TrimSuffix(strings.TrimPrefix(path, zonesBase+"/"), suffix)
+	rest := strings.TrimPrefix(path, zonesBase+"/")
+	id, found := strings.CutSuffix(rest, suffix)
+	if !found {
+		return "", false
+	}
 	if id == "" || strings.ContainsRune(id, '/') {
 		return "", false
 	}

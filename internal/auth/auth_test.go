@@ -45,6 +45,9 @@ func TestDecide(t *testing.T) {
 		body += `]}`
 		return []byte(body)
 	}
+	notifyZoneApp := &config.App{AllowedRecords: []config.AllowedRecord{
+		{Name: "_acme-challenge.notify.", Type: "TXT"},
+	}}
 
 	type tc struct {
 		name           string
@@ -219,6 +222,27 @@ func TestDecide(t *testing.T) {
 			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
 		},
 		{
+			name: "GET bare zone named notify remains a zone request",
+			app:  notifyZoneApp, method: "GET", path: "/api/v1/servers/localhost/zones/notify",
+			wantAllow: true,
+		},
+		{
+			name: "PATCH bare zone named notify remains a zone request",
+			app:  notifyZoneApp, method: "PATCH", path: "/api/v1/servers/localhost/zones/notify",
+			body:      patch([2]string{"_acme-challenge.notify.", "TXT"}),
+			wantAllow: true,
+		},
+		{
+			name: "PUT bare zone named notify remains unsupported",
+			app:  notifyZoneApp, method: "PUT", path: "/api/v1/servers/localhost/zones/notify",
+			wantStatus: 403, wantDenyReason: ReasonEndpointNotAllowed,
+		},
+		{
+			name: "PUT notify subresource for zone named notify remains allowed",
+			app:  notifyZoneApp, method: "PUT", path: "/api/v1/servers/localhost/zones/notify/notify",
+			wantAllow: true,
+		},
+		{
 			name: "PATCH malformed JSON",
 			app:  appFixture(), method: "PATCH", path: "/api/v1/servers/localhost/zones/example.com.",
 			body:       []byte(`{not json`),
@@ -293,6 +317,8 @@ func TestNotifyZoneIDFromPath(t *testing.T) {
 		{"/api/v1/servers/localhost/zones/example.com./nested/notify", "", false},
 		{"/api/v1/servers/localhost/zones//notify", "", false},
 		{"/api/v1/servers/localhost/zones/./notify", "", false},
+		{"/api/v1/servers/localhost/zones/notify", "", false},
+		{"/api/v1/servers/localhost/zones/notify/notify", "notify.", true},
 		{"/api/v1/servers/localhost/zones/example.com.", "", false},
 	}
 	for _, c := range cases {

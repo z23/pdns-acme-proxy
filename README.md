@@ -1,5 +1,7 @@
 # pdns-acme-proxy
 
+[![CI](https://github.com/z23/pdns-acme-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/z23/pdns-acme-proxy/actions/workflows/ci.yml)
+
 A tiny HTTP reverse proxy that sits in front of PowerDNS Authoritative's REST API and adds **per-app API key authentication with record-level authorization**. Each app gets its own key, scoped to a specific list of `(name, type)` pairs (typically `_acme-challenge.<host>` TXT records). The proxy validates the request, then swaps the per-app key for PowerDNS's master key before forwarding upstream.
 
 Primary use case: enabling [Caddy](https://caddyserver.com/) with [`caddy-dns/powerdns`](https://github.com/caddy-dns/powerdns), [Traefik](https://traefik.io/traefik/) with lego's PowerDNS provider, and other ACME DNS-01 clients to share an authoritative PowerDNS server without each app holding god-mode credentials.
